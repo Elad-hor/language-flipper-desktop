@@ -32,6 +32,7 @@ flipper_daemon/
   onboarding.py                   — macOS ONLY: guides user through Accessibility + Input Monitoring permissions on first launch; re-prompts if permissions revoked after new binary install
   login_item.py                   — macOS ONLY: launchd plist auto-start (uses launchctl bootstrap/bootout — NOT the deprecated load/unload)
   win_login_item.py               — Windows ONLY: HKCU registry run key; self-installs exe to %LOCALAPPDATA%\Programs\Language Flipper\
+  heartbeat.py                    — anonymous once-a-day "I'm running" ping → languageflipper.com/api/ping (active-user count; see "Active users" below)
   flip_log.py                     — logs every flip to ~/.config/language-flipper/flip_log.jsonl (future training data)
   version.py                      — VERSION = "x.x.x" — single source of truth, updated by release scripts
   layouts/en_he_map.json          — character mapping table
@@ -272,6 +273,8 @@ All persistent data in `~/.config/language-flipper/data.json`:
 - `nags_shown` — which nag thresholds have been shown
 - `license_info` — Gumroad license key + verified_at timestamp
 - `onboarding_done` — whether first-launch flow completed (Mac)
+- `last_ping_day` — UTC date of the last successful anonymous ping (`heartbeat.py`)
+- `telemetry_off` — user opt-out of the ping (no UI; documented in the privacy policy)
 
 ---
 
@@ -432,8 +435,35 @@ All injected by `BaseLayout` via `site/src/components/Seo.astro`: per-page title
   started the file. Site-originated only, with dates and pages. Skips the phone card click
   InstallModal cancels; counts its "download anyway". Tested by
   `site/capture/scripts/verify-download-events.mjs`.
-- GitHub total minus GA4 ≈ auto-updates. **Nothing measures active users:** `flip_log.py` records
-  every flip, but only to a local file on the user's machine; the app sends nothing anywhere.
+- GitHub total minus GA4 ≈ auto-updates.
+- **Active users = the anonymous daily ping** (below). `downloads.py` prints it as a third section.
+  `flip_log.py` still records flips only to a local file; flip contents never leave the machine.
+
+### Active users — anonymous daily ping (added 2026-12-07)
+
+The only thing that counts *people running the app* rather than downloads.
+
+- **App:** `flipper_daemon/heartbeat.py`, started from `main.run()`. Wakes hourly, sends at most
+  one POST per UTC day: `{"os","v","pro","new"}` — OS, version, licence cached as valid, first
+  ping ever. **No install ID, by design** — the server can count installs per day, never link two
+  days to one machine. So you get daily actives + new installs, not weekly/monthly uniques; don't
+  add an ID without updating the privacy policy (EN + HE) and asking Elad.
+  Only runs in **frozen builds** (never from `python run.py`). Opt-out: `telemetry_off` in
+  data.json or `LF_NO_PING=1`. Logs to `$TMPDIR/lf-ping.log`; failures retry next hour.
+- **Server:** `site/worker/ping.ts`, routed from `worker/index.ts`. `POST /api/ping` validates
+  strictly and increments a counter row `(day, os, v, pro, new) → n` in a SQLite-backed Durable
+  Object (`PingCounter`, binding `PINGS`). Stores no IP, no headers. The DO is created by the
+  `migrations` block in `wrangler.jsonc` on deploy — **never edit/remove a shipped migration tag;
+  add a new one.** `GET /api/stats?days=N` returns the rows and needs
+  `Authorization: Bearer <token>`; the Worker holds only `STATS_TOKEN_SHA256` (a plain var in
+  wrangler.jsonc — trap #1). The token itself is **only** on Elad's Linux box at
+  `~/.config/lf-downloads/stats_token`; if lost, generate a new one and replace the hash.
+- **Known limit:** `/api/ping` is unauthenticated (the app can't hold a secret), so counts can be
+  inflated by anyone who bothers. Fine for a rough number.
+- **Numbers appear only after a release containing heartbeat.py ships** — until then the stats
+  section says "none yet". Each user starts pinging once they update.
+- Tests: `python3 tests/test_heartbeat.py`; `node site/capture/scripts/verify-ping.mjs`
+  (17 assertions against `wrangler dev`, throwaway token, fresh storage).
 
 ### Components worth knowing
 
@@ -447,9 +477,28 @@ All injected by `BaseLayout` via `site/src/components/Seo.astro`: per-page title
 - `verify-worker.mjs` — builds, runs the Worker locally, checks pages, the ported 301s, exact cache
   headers and the contact routes (28 assertions).
 - `verify-install-help.mjs` — 57 assertions; point it at localhost, workers.dev or the live domain.
-- `verify-contact.mjs`, `responsive-audit.mjs`, `verify-reduced-motion.mjs`, `verify-download-events.mjs`.
+- `verify-contact.mjs`, `responsive-audit.mjs`, `verify-reduced-motion.mjs`, `verify-download-events.mjs`,
+  `verify-ping.mjs` (active-user ping + stats auth).
 - Scripts spawn servers as **foreground children** — the sandbox reaps backgrounded ones, so never
   background `npm run preview` or `wrangler dev`.
+
+## Current status / handoff (2026-12-07)
+
+For picking this up from another device (e.g. Remote Control from the iPhone app):
+
+- **Anonymous daily ping — code done, tests green, pushed to `main`.** The site Worker deploys
+  from that push (Workers Builds), which also creates the `PingCounter` Durable Object.
+  To confirm the deploy: `curl -s -o /dev/null -w '%{http_code}' https://languageflipper.com/api/stats`
+  → `401` means live (`404` means not deployed yet / build failed — check Workers Builds).
+- **Not yet released.** Users only start pinging after the next app release (Mac and Windows),
+  and that release will also ship the unreleased **Russian support** already on `main` (see
+  memory: awaiting a Russian-speaking tester + CC BY-SA decision). Decide whether to release both
+  together before running `release_mac.sh` / `release_windows.bat`.
+- Privacy policy (EN + HE) already describes the ping; date bumped to 2026-12-07.
+- Download estimate given to Elad on 2026-12-06: 268 GitHub downloads ≈ 100–120 actual people
+  (~90 were Elad's own test installs of short-lived versions).
+- Check active users with `~/.venvs/lf-seo/bin/python tools/downloads.py` (needs the Linux box —
+  the stats token lives there).
 
 ## MCP Servers Available
 

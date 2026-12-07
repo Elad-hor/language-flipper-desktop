@@ -9,7 +9,7 @@ import platform as _platform_mod
 from .flip_engine import FlipEngine
 from .text_bridge import read_and_replace
 from . import hotkey as hotkey_mod
-from . import storage, gumroad, paywall, updater, layout_switch, flip_log, installed_layouts
+from . import storage, gumroad, paywall, updater, layout_switch, flip_log, installed_layouts, heartbeat
 
 if _platform_mod.system() == "Darwin":
     from . import login_item, onboarding
@@ -249,6 +249,7 @@ def run():
         _t.Thread(target=onboarding.run_if_needed, daemon=True).start()
 
     updater.start(_on_update_available)
+    heartbeat.start()
     installed_layouts.warm_up()
 
     hotkey_handle = hotkey_mod.register(_on_flip)
@@ -260,6 +261,7 @@ def run():
     # icon.run() blocks until Quit (or _do_update stopping the tray). Wake the
     # update checker so it exits its sleep instead of being killed mid-request.
     updater.stop()
+    heartbeat.stop()
 
     # Stop the macOS hotkey supervisor too, so it cannot rebuild a listener
     # while the app is on its way out.

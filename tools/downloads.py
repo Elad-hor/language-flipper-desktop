@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """
 How many times the app has been downloaded: GitHub's counters, plus the
-site's own download clicks from GA4.
+site's own download clicks from GA4 — and, separately, how many installs are
+actually running, from the app's anonymous daily ping (see STATS_URL).
 
     ~/.venvs/lf-seo/bin/python tools/downloads.py         # everything below
     ~/.venvs/lf-seo/bin/python tools/downloads.py --all   # plus every release
@@ -54,6 +55,13 @@ TRACKING_START = "2026-09-22"
 GITHUB_AT_TRACKING_START = {"mac": 67, "windows": 112}
 
 PLATFORMS = ("mac", "windows")
+
+# Anonymous daily pings from the app (flipper_daemon/heartbeat.py ->
+# site/worker/ping.ts). Unlike everything above, these count installs that are
+# actually running. The token is created once and its SHA-256 sits in
+# site/wrangler.jsonc as STATS_TOKEN_SHA256.
+STATS_URL = "https://languageflipper.com/api/stats?days={days}"
+STATS_TOKEN_PATH = Path.home() / ".config" / "lf-downloads" / "stats_token"
 
 
 def platform_of(asset_name: str):
@@ -161,6 +169,48 @@ def fetch_site_downloads():
     return parse_ga4(r.json())
 
 
+def fetch_active(days=30):
+    """Raw per-day ping rows from the Worker. Raises on any failure."""
+    token = STATS_TOKEN_PATH.read_text(encoding="utf-8").strip()
+    req = urllib.request.Request(
+        STATS_URL.format(days=days),
+        headers={"Authorization": f"Bearer {token}", "User-Agent": "lf-downloads"},
+    )
+    with urllib.request.urlopen(req, timeout=20) as r:
+        return json.load(r)["rows"]
+
+
+def summarize_active(rows):
+    """Per-day active installs, split by platform, plus paid and first-ever pings."""
+    days = {}
+    for row in rows:
+        d = days.setdefault(row["day"], {"mac": 0, "windows": 0, "linux": 0, "pro": 0, "new": 0})
+        d[row["os"]] = d.get(row["os"], 0) + row["n"]
+        if row["pro"]:
+            d["pro"] += row["n"]
+        if row["new"]:
+            d["new"] += row["n"]
+    for d in days.values():
+        d["total"] = d["mac"] + d["windows"] + d["linux"]
+    return dict(sorted(days.items()))
+
+
+def render_active(active):
+    if isinstance(active, Exception):
+        return ["", f"Active users (app pings): unavailable — {type(active).__name__}: {active}"]
+    if not active:
+        return ["", "Active users (app pings): none yet — needs a release that includes heartbeat.py"]
+    out = ["", "Active installs per day (anonymous app pings; today is partial)",
+           "  day          total   mac  windows   paid   new"]
+    for day, d in list(active.items())[-14:]:
+        out.append(f"  {day}  {d['total']:>6} {d['mac']:>5} {d['windows']:>8} {d['pro']:>6} {d['new']:>5}")
+    full = list(active.values())[:-1] or list(active.values())
+    peak = max(d["total"] for d in full)
+    new = sum(d["new"] for d in active.values())
+    out.append(f"  peak day: {peak}   new installs in window: {new}")
+    return out
+
+
 def compare(totals, site):
     """GitHub growth since GA4 tracking began vs. GA4's site count."""
     github = {p: totals[p] - GITHUB_AT_TRACKING_START[p] for p in PLATFORMS}
@@ -237,7 +287,7 @@ def render_site(summary, site):
     return out
 
 
-def render(summary, before, show_all, site=None):
+def render(summary, before, show_all, site=None, active=None):
     t = summary["totals"]
     since = f"  — change since {before['at'][:16].replace('T', ' ')} UTC" if before else ""
     prev_total = sum(before["totals"].values()) if before else 0
@@ -264,6 +314,8 @@ def render(summary, before, show_all, site=None):
             )
     if site is not None:
         out += render_site(summary, site)
+    if active is not None:
+        out += render_active(active)
     out += [
         "",
         "Counts downloads, not people: auto-updates download the installer again.",
@@ -293,13 +345,19 @@ def main(argv=None):
     except Exception as e:  # GitHub numbers are still worth printing
         site = e
 
+    try:
+        active = summarize_active(fetch_active())
+    except Exception as e:  # say why, rather than printing nothing
+        active = e
+
     before = last_snapshot()
     if args.json:
         extra = {"error": f"{type(site).__name__}: {site}"} if isinstance(site, Exception) else {
             **site, **compare(summary["totals"], site)}
-        print(json.dumps({**summary, "previous": before, "site": extra}, indent=2))
+        act = {"error": f"{type(active).__name__}: {active}"} if isinstance(active, Exception) else active
+        print(json.dumps({**summary, "previous": before, "site": extra, "active": act}, indent=2))
     else:
-        print(render(summary, before, args.all, site))
+        print(render(summary, before, args.all, site, active))
     if not args.no_save:
         save_snapshot(summary)
     return 0

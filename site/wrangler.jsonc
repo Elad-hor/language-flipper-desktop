@@ -46,8 +46,20 @@
   // it stays out of this file.
   "vars": {
     "MAILGUN_DOMAIN": "mg.languageflipper.com",
-    "CONTACT_FROM": "Language Flipper <no-reply@mg.languageflipper.com>"
+    "CONTACT_FROM": "Language Flipper <no-reply@mg.languageflipper.com>",
+    // SHA-256 of the token that reads /api/stats (worker/ping.ts). The hash is
+    // safe in the repo; the token itself lives only in
+    // ~/.config/lf-downloads/stats_token, read by tools/downloads.py.
+    "STATS_TOKEN_SHA256": "ae74e09dfeb5975114dc145dd5186209c668d7f8566c84cc5550463b81046e32"
   },
+
+  // Anonymous active-user counters (worker/ping.ts). The migration creates the
+  // SQLite-backed Durable Object on deploy — nothing to set up in the dashboard.
+  // Never edit or remove a shipped migration tag; add a new one instead.
+  "durable_objects": {
+    "bindings": [{ "name": "PINGS", "class_name": "PingCounter" }]
+  },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["PingCounter"] }],
 
   // Logs for the contact form. Without these, a failing form is silent — the
   // exact trap that hid a broken updater for months (see CLAUDE.md #2).

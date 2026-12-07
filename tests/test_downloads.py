@@ -115,5 +115,23 @@ class HistoryTest(unittest.TestCase):
             self.assertEqual(last_snapshot(path)["totals"], {"mac": 3, "windows": 4})
 
 
+class ActiveUsersTest(unittest.TestCase):
+    def test_summarize_active_sums_rows_per_day(self):
+        from tools.downloads import summarize_active, render_active
+        rows = [
+            {"day": "2026-12-08", "os": "mac", "v": "0.1.114", "pro": 0, "new": 1, "n": 2},
+            {"day": "2026-12-08", "os": "windows", "v": "0.1.114", "pro": 1, "new": 0, "n": 3},
+            {"day": "2026-12-07", "os": "windows", "v": "0.1.113", "pro": 0, "new": 0, "n": 1},
+        ]
+        a = summarize_active(rows)
+        self.assertEqual(list(a), ["2026-12-07", "2026-12-08"])
+        self.assertEqual(a["2026-12-08"], {"mac": 2, "windows": 3, "linux": 0, "pro": 3, "new": 2, "total": 5})
+        self.assertIn("peak day: 1", "\n".join(render_active(a)))
+
+    def test_no_pings_yet_says_so(self):
+        from tools.downloads import render_active
+        self.assertIn("none yet", "\n".join(render_active({})))
+
+
 if __name__ == "__main__":
     unittest.main()

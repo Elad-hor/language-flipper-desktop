@@ -16,8 +16,12 @@
  */
 
 import { handleContact, type ContactEnv } from './contact-handler';
+import { handlePing, handleStats, type PingEnv } from './ping';
 
-export interface Env extends ContactEnv {
+// Durable Object classes must be exported from the main module.
+export { PingCounter } from './ping';
+
+export interface Env extends ContactEnv, PingEnv {
   /** Binding to the built static site (see assets.binding in wrangler.jsonc). */
   ASSETS: { fetch: (request: Request) => Promise<Response> };
 }
@@ -57,6 +61,10 @@ export default {
     if (CONTACT_ROUTES.has(pathname)) {
       return handleContact(request, env);
     }
+
+    // Anonymous daily active-user ping from the app (flipper_daemon/heartbeat.py).
+    if (pathname === '/api/ping') return handlePing(request, env);
+    if (pathname === '/api/stats') return handleStats(request, env);
 
     return env.ASSETS.fetch(request);
   },

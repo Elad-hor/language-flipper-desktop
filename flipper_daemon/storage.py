@@ -63,3 +63,21 @@ def clear_license():
     data = _load()
     data.pop("license_info", None)
     _save(data)
+
+
+# ---------------------------------------------------------------------------
+# Anonymous daily ping (heartbeat.py)
+# ---------------------------------------------------------------------------
+
+def get_ping_state() -> dict:
+    data = _load()
+    return {
+        "last_ping_day": data.get("last_ping_day"),
+        "telemetry_off": bool(data.get("telemetry_off", False)),
+    }
+
+
+def set_last_ping_day(day: str):
+    data = _load()
+    data["last_ping_day"] = day
+    _save(data)
